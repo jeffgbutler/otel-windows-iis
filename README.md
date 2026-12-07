@@ -4,10 +4,10 @@ This bundle installs the **OpenTelemetry Collector (contrib)** as a Windows serv
 
 | Signal | Source | Honeycomb destination |
 |---|---|---|
-| Host metrics (CPU, memory, disk, filesystem, network, paging, load, uptime, w3wp process stats) | `hostmetrics` receiver | Honeycomb metrics, `service.name = windows-host` |
-| IIS metrics (requests, connections, bytes, queue, threads, app-pool state/uptime) | `iis` receiver | Honeycomb metrics, `service.name = windows-host` |
+| Host metrics (CPU, memory, disk, filesystem, network, paging, load, uptime, w3wp process stats) | `hostmetrics` receiver | the environment's metrics dataset (tagged `service.name = windows-host`) |
+| IIS metrics (requests, connections, bytes, queue, threads, app-pool state/uptime) | `iis` receiver | the environment's metrics dataset (tagged `service.name = windows-host`) |
 | App traces + logs | .NET auto-instrumentation → OTLP on `localhost:4318` | one dataset per `service.name` |
-| App runtime metrics (GC, threadpool, HTTP) | .NET auto-instrumentation → OTLP | Honeycomb metrics, under the app's `service.name` |
+| App runtime metrics (GC, threadpool, HTTP) | .NET auto-instrumentation → OTLP | the environment's metrics dataset (tagged with the app's `service.name`) |
 
 ```
  ┌──────────── Windows Server ─────────────────────────────┐
@@ -54,20 +54,23 @@ From an elevated PowerShell in the bundle's `scripts` folder:
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
 .\Install-OtelCollector.ps1 `
-    -HoneycombApiKey 'hcaik_XXXXXXXX' `
     -ConfigPath ..\config\otel-collector-config.yaml `
     -Region US `
     -DeploymentEnvironment production
 ```
 
+The script prompts for the Honeycomb API key, which keeps it out of your PowerShell command history. You can pass `-HoneycombApiKey` instead, for unattended installs.
+
 The script runs these steps:
 
-1. Downloads `otelcol-contrib_0.166.0_windows_x64.msi` and checks it against the release's SHA-256 checksums.
-2. Installs it silently. This creates the `otelcol-contrib` service ("OpenTelemetry Collector") and an Application Event Log source.
-3. Reads the service's command line to find the config file it uses, backs that file up, and replaces it with the config from this bundle.
-4. Stores the API key, endpoint and environment as **service-scoped** environment variables (`HKLM\SYSTEM\CurrentControlSet\Services\otelcol-contrib\Environment`). Other processes can't see them.
-5. Runs `otelcol-contrib validate`, sets the service to delayed-auto start with restart-on-failure, and restarts it.
-6. Checks `http://localhost:13133` (health check) and ports 4317/4318.
+1. Reads any settings already stored on the service. On a re-run, an API key, region or environment you leave out keeps its stored value.
+2. Downloads `otelcol-contrib_0.166.0_windows_x64.msi` and checks it against the release's `.sha256` file. If the checksum can't be downloaded or doesn't match, the script stops.
+3. Installs it silently. This creates the `otelcol-contrib` service ("OpenTelemetry Collector") and an Application Event Log source.
+4. Reads the service's command line to find the config file it uses.
+5. Runs `otelcol-contrib validate` on the bundle's config. Only if that passes does it back up the service's config file and replace it.
+6. Stores the API key, endpoint and environment as **service-scoped** environment variables (`HKLM\SYSTEM\CurrentControlSet\Services\otelcol-contrib\Environment`), keeping any other entries there such as `HTTPS_PROXY`. This keeps the key out of other processes' environments, but it is not a secret store: anyone who can read that registry key can read the API key.
+7. Sets the service to delayed-auto start with restart-on-failure, and restarts it.
+8. Checks `http://localhost:13133` (health check) and ports 4317/4318.
 
 > **Use the contrib MSI.** The core `otelcol` distribution doesn't include the `iis` receiver, `windowsperfcounters` or `windowseventlog`.
 
@@ -124,7 +127,7 @@ cd ..\iis
 .\Set-IisAppOtelServiceName.ps1 -AppPool 'OrdersApiPool' -ServiceName 'orders-api' -ServiceVersion '4.2.1'
 ```
 
-This writes `<environmentVariables>` for that pool into `applicationHost.config` and recycles only that pool. If you'd rather keep the settings with the app, use Web.config instead (samples A and B). Pick one method per app.
+This writes `<environmentVariables>` for that pool into `applicationHost.config` and recycles only that pool. The pool's `OTEL_RESOURCE_ATTRIBUTES` replaces the server-wide one, so the script copies `deployment.environment.name` from the server-wide value. Pass `-DeploymentEnvironment` to override it. If you'd rather keep the settings with the app, use Web.config instead (samples A and B). Pick one method per app.
 
 > One app pool per service. If several apps share a pool, they also share a `service.name`.
 
@@ -136,7 +139,7 @@ This writes `<environmentVariables>` for that pool into `applicationHost.config`
 | Collector errors | Event Viewer → Windows Logs → Application, source `otelcol-contrib` |
 | Profiler attached to IIS | `Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC -Name Environment` should list `COR_PROFILER` / `CORECLR_PROFILER` / `OTEL_*` |
 | Instrumentation logs | `C:\ProgramData\OpenTelemetry .NET AutoInstrumentation\logs\` |
-| Data in Honeycomb | Send a few requests to each site, then look for: one dataset per `service.name` (traces), and host/IIS metrics under `service.name = windows-host` such as `system.cpu.utilization`, `iis.request.count`, `process.memory.usage` (where `process.executable.name = w3wp.exe`) |
+| Data in Honeycomb | Send a few requests to each site, then look for: one dataset per `service.name` (traces), and host/IIS metrics in the environment's metrics dataset, such as `system.cpu.utilization`, `iis.request.count`, `process.memory.usage` (where `process.executable.name = w3wp.exe`) |
 
 Useful starting metrics queries:
 - `HEATMAP(system.cpu.utilization)` grouped by `host.name`
@@ -166,20 +169,35 @@ On a machine with internet access, download these files and check their hashes:
 Then run on the server:
 
 ```powershell
-.\Install-OtelCollector.ps1 -HoneycombApiKey 'hcaik_XXXX' -ConfigPath ..\config\otel-collector-config.yaml -MsiPath C:\staging\otelcol-contrib_0.166.0_windows_x64.msi
+.\Install-OtelCollector.ps1 -ConfigPath ..\config\otel-collector-config.yaml -Region US -DeploymentEnvironment production -MsiPath C:\staging\otelcol-contrib_0.166.0_windows_x64.msi
 .\Install-OtelDotNetAutoIIS.ps1 -LocalModulePath C:\staging\OpenTelemetry.DotNet.Auto.psm1 -LocalArchivePath C:\staging\opentelemetry-dotnet-instrumentation-windows.zip -SkipReleaseVerification
 ```
 
 ## Upgrade
 
-- **Collector:** re-run `Install-OtelCollector.ps1 -Version <new>`. The MSI upgrades in place and the script backs up the current config before replacing it.
-- **.NET auto-instrumentation:** `Import-Module "OpenTelemetry.DotNet.Auto.psm1"` → `Unregister-OpenTelemetryForIIS` → `Update-OpenTelemetryCore` → `Register-OpenTelemetryForIIS`. Then re-run step 4 of `Install-OtelDotNetAutoIIS.ps1` (or the whole script) so the OTEL_* defaults are merged back in.
+**Collector:** re-run the install script with the new version. The API key, endpoint and environment stored on the service are kept, and the script backs up the current config before replacing it.
+
+```powershell
+.\Install-OtelCollector.ps1 -ConfigPath ..\config\otel-collector-config.yaml -Version <new>
+```
+
+**.NET auto-instrumentation:** remove the installed version with its own module, then run the install script for the new version. Don't use the module's `Update-OpenTelemetryCore`: it always installs GitHub's latest release rather than a version you pinned and tested.
+
+```powershell
+iisreset /stop
+Import-Module "C:\Program Files\OpenTelemetry .NET AutoInstrumentation\OpenTelemetry.DotNet.Auto.psm1"
+Unregister-OpenTelemetryForIIS -NoReset
+Uninstall-OpenTelemetryCore
+.\Install-OtelDotNetAutoIIS.ps1 -Version v<new>   # keeps the server's environment, registers, merges the OTEL_* defaults, starts IIS
+```
+
+Servers installed with an older copy of `Install-OtelDotNetAutoIIS.ps1` don't have the module in the install directory. Download `OpenTelemetry.DotNet.Auto.psm1` for the version that's installed and import that.
 
 ## Uninstall
 
 ```powershell
 # .NET auto-instrumentation (restarts IIS)
-Import-Module "C:\Program Files\OpenTelemetry .NET AutoInstrumentation\OpenTelemetry.DotNet.Auto.psm1"   # or wherever Get-OpenTelemetryInstallDirectory points
+Import-Module "C:\Program Files\OpenTelemetry .NET AutoInstrumentation\OpenTelemetry.DotNet.Auto.psm1"   # kept there by Install-OtelDotNetAutoIIS.ps1
 Unregister-OpenTelemetryForIIS
 Uninstall-OpenTelemetryCore
 

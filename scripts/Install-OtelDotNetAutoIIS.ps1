@@ -13,9 +13,16 @@
     * Per-app service names are set afterwards with Set-IisAppOtelServiceName.ps1
       or Web.config (see ..\iis\). Without one, .NET Framework apps get an
       auto-generated name like "SiteName\VirtualPath".
+    * Keeps a copy of OpenTelemetry.DotNet.Auto.psm1 in the install directory
+      (C:\Program Files\OpenTelemetry .NET AutoInstrumentation\) so the
+      upgrade and uninstall steps in the README can import it later.
 
 .PARAMETER Version
     Release tag of opentelemetry-dotnet-instrumentation. Pin it.
+
+.PARAMETER DeploymentEnvironment
+    Value for deployment.environment.name. If omitted, the value already set
+    on W3SVC is kept (production on a first install).
 
 .PARAMETER LocalModulePath / LocalArchivePath
     For offline servers: pre-downloaded OpenTelemetry.DotNet.Auto.psm1 and the
@@ -29,7 +36,7 @@
 [CmdletBinding()]
 param(
     [string] $Version = 'v1.20.0',
-    [string] $DeploymentEnvironment = 'production',
+    [string] $DeploymentEnvironment,
     [string] $OtlpEndpoint = 'http://localhost:4318',
     [string] $LocalModulePath,
     [string] $LocalArchivePath,
@@ -39,6 +46,17 @@ param(
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $repo = 'open-telemetry/opentelemetry-dotnet-instrumentation'
+
+# Keep the server's existing environment on re-runs and upgrades.
+if (-not $DeploymentEnvironment) {
+    $w3svcEnv = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC' -Name Environment -ErrorAction SilentlyContinue).Environment
+    $serverAttrs = @($w3svcEnv) | Where-Object { $_ -like 'OTEL_RESOURCE_ATTRIBUTES=*' } | Select-Object -First 1
+    if ($serverAttrs -and $serverAttrs -match '(?:=|,)deployment\.environment\.name=([^,]+)') {
+        $DeploymentEnvironment = $Matches[1]
+    }
+}
+if (-not $DeploymentEnvironment) { $DeploymentEnvironment = 'production' }
+Write-Host "Deployment environment: $DeploymentEnvironment"
 
 # ---------------------------------------------------------------------------
 # 1. Get the PowerShell module (verified)
@@ -65,6 +83,9 @@ if ($LocalModulePath) {
     }
 }
 
+# Hold the module's bytes: Install-OpenTelemetryCore wipes the install
+# directory, which may be where -LocalModulePath points.
+$moduleBytes = [IO.File]::ReadAllBytes($modulePath)
 Import-Module $modulePath -Force
 
 # ---------------------------------------------------------------------------
@@ -74,6 +95,13 @@ $installArgs = @{}
 if ($LocalArchivePath)        { $installArgs.LocalPath = (Resolve-Path $LocalArchivePath).Path }
 if ($SkipReleaseVerification) { $installArgs.SkipReleaseVerification = $true }
 Install-OpenTelemetryCore @installArgs
+
+# Keep the module next to the install for later upgrade / uninstall.
+$installDir = Get-OpenTelemetryInstallDirectory
+if (-not $installDir) { throw "Install-OpenTelemetryCore did not report an install directory." }
+$keptModule = Join-Path $installDir 'OpenTelemetry.DotNet.Auto.psm1'
+[IO.File]::WriteAllBytes($keptModule, $moduleBytes)
+Write-Host "Module kept at $keptModule"
 
 # ---------------------------------------------------------------------------
 # 3. Register for IIS  (sets profiler env vars on W3SVC + WAS, restarts IIS)

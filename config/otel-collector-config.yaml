@@ -152,8 +152,9 @@ processors:
     timeout: 5s
 
 exporters:
-  # Traces, metrics and logs all use one exporter. With Honeycomb Metrics V2
-  # no x-honeycomb-dataset header is needed; data is routed by service.name.
+  # Traces, metrics and logs all use one exporter. Traces and logs land in a
+  # dataset per service.name. Metrics need no x-honeycomb-dataset header:
+  # Honeycomb stores OTLP metrics in the environment's metrics dataset.
   otlp/honeycomb:
     endpoint: ${env:HONEYCOMB_OTLP_ENDPOINT:-api.honeycomb.io:443}
     headers:

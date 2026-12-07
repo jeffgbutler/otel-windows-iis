@@ -12,6 +12,11 @@
     Note: setting OTEL_RESOURCE_ATTRIBUTES here REPLACES the server-wide value
     for this pool, so the script re-includes deployment.environment.name.
 
+.PARAMETER DeploymentEnvironment
+    Optional. Defaults to the deployment.environment.name already set
+    server-wide by Install-OtelDotNetAutoIIS.ps1 (W3SVC service environment).
+    The script stops if neither is available.
+
 .EXAMPLE
     .\Set-IisAppOtelServiceName.ps1 -AppPool 'OrdersApiPool' -ServiceName 'orders-api' -ServiceVersion '4.2.1'
 #>
@@ -20,7 +25,7 @@ param(
     [Parameter(Mandatory)] [string] $AppPool,
     [Parameter(Mandatory)] [string] $ServiceName,
     [string] $ServiceVersion,
-    [string] $DeploymentEnvironment = 'production'
+    [string] $DeploymentEnvironment
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +33,19 @@ Import-Module WebAdministration
 if (-not (Test-Path "IIS:\AppPools\$AppPool")) { throw "App pool '$AppPool' not found." }
 
 $appcmd = "$env:windir\System32\inetsrv\appcmd.exe"
+
+# Default the environment to the server-wide value so a staging server isn't
+# silently tagged as production.
+if (-not $DeploymentEnvironment) {
+    $w3svcEnv = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC' -Name Environment -ErrorAction SilentlyContinue).Environment
+    $serverAttrs = @($w3svcEnv) | Where-Object { $_ -like 'OTEL_RESOURCE_ATTRIBUTES=*' } | Select-Object -First 1
+    if ($serverAttrs -and $serverAttrs -match '(?:=|,)deployment\.environment\.name=([^,]+)') {
+        $DeploymentEnvironment = $Matches[1]
+    }
+}
+if (-not $DeploymentEnvironment) {
+    throw "No server-wide deployment.environment.name found on W3SVC. Pass -DeploymentEnvironment."
+}
 
 function Set-PoolEnv([string]$Name, [string]$Value) {
     # remove if present (ignore error when absent), then add
