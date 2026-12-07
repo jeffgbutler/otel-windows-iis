@@ -35,7 +35,6 @@ param(
     [Parameter(Mandatory)] [string] $ConfigPath,
     [string] $Version = '0.166.0',
     [ValidateSet('US', 'EU')] [string] $Region = 'US',
-    [string] $MetricsDataset = 'windows-host-metrics',
     [string] $DeploymentEnvironment = 'production',
     [string] $MsiPath
 )
@@ -101,13 +100,12 @@ if (Test-Path $targetConfig) {
 Copy-Item $ConfigPath $targetConfig -Force
 
 # ---------------------------------------------------------------------------
-# 4. Service-scoped environment variables (API key, region, dataset)
+# 4. Service-scoped environment variables (API key, region, environment)
 # ---------------------------------------------------------------------------
 $endpoint = if ($Region -eq 'EU') { 'api.eu1.honeycomb.io:443' } else { 'api.honeycomb.io:443' }
 $envVars = @(
     "HONEYCOMB_API_KEY=$HoneycombApiKey",
     "HONEYCOMB_OTLP_ENDPOINT=$endpoint",
-    "HONEYCOMB_METRICS_DATASET=$MetricsDataset",
     "DEPLOYMENT_ENVIRONMENT=$DeploymentEnvironment"
 )
 $svcKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"

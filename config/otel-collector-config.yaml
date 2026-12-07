@@ -12,7 +12,6 @@
 #   HONEYCOMB_API_KEY            Honeycomb ingest key
 # Optional:
 #   HONEYCOMB_OTLP_ENDPOINT      default api.honeycomb.io:443 (EU: api.eu1.honeycomb.io:443)
-#   HONEYCOMB_METRICS_DATASET    default windows-host-metrics
 #   DEPLOYMENT_ENVIRONMENT       default production
 #
 # Distribution: otelcol-contrib is REQUIRED (the iis receiver is contrib-only).
@@ -153,25 +152,12 @@ processors:
     timeout: 5s
 
 exporters:
-  # Traces + logs: Honeycomb routes to a dataset per service.name.
+  # Traces, metrics and logs all use one exporter. With Honeycomb Metrics V2
+  # no x-honeycomb-dataset header is needed; data is routed by service.name.
   otlp/honeycomb:
     endpoint: ${env:HONEYCOMB_OTLP_ENDPOINT:-api.honeycomb.io:443}
     headers:
       x-honeycomb-team: ${env:HONEYCOMB_API_KEY}
-    compression: gzip
-    sending_queue:
-      enabled: true
-      queue_size: 5000
-    retry_on_failure:
-      enabled: true
-      max_elapsed_time: 300s
-
-  # Metrics need an explicit dataset.
-  otlp/honeycomb-metrics:
-    endpoint: ${env:HONEYCOMB_OTLP_ENDPOINT:-api.honeycomb.io:443}
-    headers:
-      x-honeycomb-team: ${env:HONEYCOMB_API_KEY}
-      x-honeycomb-dataset: ${env:HONEYCOMB_METRICS_DATASET:-windows-host-metrics}
     compression: gzip
     sending_queue:
       enabled: true
@@ -200,12 +186,12 @@ service:
     metrics/apps:
       receivers: [otlp]
       processors: [memory_limiter, resourcedetection/system, batch]
-      exporters: [otlp/honeycomb-metrics]
+      exporters: [otlp/honeycomb]
 
     metrics/host:
       receivers: [hostmetrics, iis]
       processors: [memory_limiter, resourcedetection/system, resource/host, batch]
-      exporters: [otlp/honeycomb-metrics]
+      exporters: [otlp/honeycomb]
 
     logs:
       receivers: [otlp]

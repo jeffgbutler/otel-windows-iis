@@ -4,10 +4,10 @@ This bundle installs the **OpenTelemetry Collector (contrib)** as a Windows serv
 
 | Signal | Source | Honeycomb destination |
 |---|---|---|
-| Host metrics (CPU, memory, disk, filesystem, network, paging, load, uptime, w3wp process stats) | `hostmetrics` receiver | metrics dataset (`windows-host-metrics`) |
-| IIS metrics (requests, connections, bytes, queue, threads, app-pool state/uptime) | `iis` receiver | metrics dataset |
+| Host metrics (CPU, memory, disk, filesystem, network, paging, load, uptime, w3wp process stats) | `hostmetrics` receiver | Honeycomb metrics, `service.name = windows-host` |
+| IIS metrics (requests, connections, bytes, queue, threads, app-pool state/uptime) | `iis` receiver | Honeycomb metrics, `service.name = windows-host` |
 | App traces + logs | .NET auto-instrumentation → OTLP on `localhost:4318` | one dataset per `service.name` |
-| App runtime metrics (GC, threadpool, HTTP) | .NET auto-instrumentation → OTLP | metrics dataset |
+| App runtime metrics (GC, threadpool, HTTP) | .NET auto-instrumentation → OTLP | Honeycomb metrics, under the app's `service.name` |
 
 ```
  ┌──────────── Windows Server ─────────────────────────────┐
@@ -65,7 +65,7 @@ The script runs these steps:
 1. Downloads `otelcol-contrib_0.166.0_windows_x64.msi` and checks it against the release's SHA-256 checksums.
 2. Installs it silently. This creates the `otelcol-contrib` service ("OpenTelemetry Collector") and an Application Event Log source.
 3. Reads the service's command line to find the config file it uses, backs that file up, and replaces it with the config from this bundle.
-4. Stores the API key, endpoint, dataset and environment as **service-scoped** environment variables (`HKLM\SYSTEM\CurrentControlSet\Services\otelcol-contrib\Environment`). Other processes can't see them.
+4. Stores the API key, endpoint and environment as **service-scoped** environment variables (`HKLM\SYSTEM\CurrentControlSet\Services\otelcol-contrib\Environment`). Other processes can't see them.
 5. Runs `otelcol-contrib validate`, sets the service to delayed-auto start with restart-on-failure, and restarts it.
 6. Checks `http://localhost:13133` (health check) and ports 4317/4318.
 
@@ -136,9 +136,9 @@ This writes `<environmentVariables>` for that pool into `applicationHost.config`
 | Collector errors | Event Viewer → Windows Logs → Application, source `otelcol-contrib` |
 | Profiler attached to IIS | `Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC -Name Environment` should list `COR_PROFILER` / `CORECLR_PROFILER` / `OTEL_*` |
 | Instrumentation logs | `C:\ProgramData\OpenTelemetry .NET AutoInstrumentation\logs\` |
-| Data in Honeycomb | Send a few requests to each site, then look for: one dataset per `service.name` (traces), and `windows-host-metrics` with `system.cpu.utilization`, `iis.request.count`, `process.memory.usage` (where `process.executable.name = w3wp.exe`) |
+| Data in Honeycomb | Send a few requests to each site, then look for: one dataset per `service.name` (traces), and host/IIS metrics under `service.name = windows-host` such as `system.cpu.utilization`, `iis.request.count`, `process.memory.usage` (where `process.executable.name = w3wp.exe`) |
 
-Useful starting queries in the metrics dataset:
+Useful starting metrics queries:
 - `HEATMAP(system.cpu.utilization)` grouped by `host.name`
 - `SUM(iis.request.count)` grouped by `iis.site`
 - `MAX(iis.request.queue.count)` grouped by `iis.application_pool`
