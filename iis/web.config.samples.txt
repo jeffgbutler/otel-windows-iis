@@ -1,0 +1,56 @@
+<!--
+  Web.config samples for naming services and tuning auto-instrumentation.
+  Alternative to Set-IisAppOtelServiceName.ps1 - use ONE approach per app.
+  Web.config travels with the app's deployment, which is either a feature
+  (dev teams own it) or a risk (a deploy overwrites it). Pick deliberately.
+-->
+
+<!-- =====================================================================
+     A) ASP.NET on .NET Framework (4.6.2+)
+     OTEL_* settings go in <appSettings>. Run iisreset after changing.
+     ===================================================================== -->
+<configuration>
+  <appSettings>
+    <add key="OTEL_SERVICE_NAME" value="orders-web" />
+    <add key="OTEL_RESOURCE_ATTRIBUTES" value="deployment.environment.name=production,service.version=4.2.1" />
+    <!-- Optional: turn off an instrumentation you don't want -->
+    <!-- <add key="OTEL_DOTNET_AUTO_TRACES_SQLCLIENT_INSTRUMENTATION_ENABLED" value="false" /> -->
+  </appSettings>
+</configuration>
+
+<!-- =====================================================================
+     B) ASP.NET Core hosted in IIS (ASP.NET Core Module)
+     Settings go in <environmentVariables> inside <aspNetCore>.
+     ===================================================================== -->
+<configuration>
+  <location path="." inheritInChildApplications="false">
+    <system.webServer>
+      <handlers>
+        <add name="aspNetCore" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" />
+      </handlers>
+      <aspNetCore processPath="dotnet" arguments=".\OrdersApi.dll" hostingModel="inprocess">
+        <environmentVariables>
+          <environmentVariable name="OTEL_SERVICE_NAME" value="orders-api" />
+          <environmentVariable name="OTEL_RESOURCE_ATTRIBUTES" value="deployment.environment.name=production,service.version=4.2.1" />
+        </environmentVariables>
+      </aspNetCore>
+    </system.webServer>
+  </location>
+</configuration>
+
+<!-- =====================================================================
+     C) applicationHost.config - what Set-IisAppOtelServiceName.ps1 writes
+     (%windir%\System32\inetsrv\config\applicationHost.config, IIS 10+)
+     ===================================================================== -->
+<configuration>
+  <system.applicationHost>
+    <applicationPools>
+      <add name="OrdersApiPool">
+        <environmentVariables>
+          <add name="OTEL_SERVICE_NAME" value="orders-api" />
+          <add name="OTEL_RESOURCE_ATTRIBUTES" value="deployment.environment.name=production,service.version=4.2.1" />
+        </environmentVariables>
+      </add>
+    </applicationPools>
+  </system.applicationHost>
+</configuration>
